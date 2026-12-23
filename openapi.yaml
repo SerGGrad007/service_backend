@@ -1,0 +1,347 @@
+openapi: 3.1.0
+info:
+  title: Cinema Tickets API
+  version: 1.0.0
+  description: |
+    Покупка билета на конкретное место конкретного сеанса и возврат билета.
+    На пару (screeningId, seatNumber) допускается только один билет ACTIVE.
+    Возврат освобождает место. Билет REFUNDED остаётся доступен по своему id.
+servers:
+  - url: http://localhost:8080
+
+security: []
+paths:
+  /tickets:
+    post:
+      operationId: buyTicket
+      summary: Купить билет
+      description: |
+        Каждый запрос является новой попыткой покупки. Если ответ потерялся,
+        повтор вернёт 409, пока место занято. Если место успели освободить,
+        повтор может создать новый билет. При двух одновременных покупках
+        свободного места без промежуточного возврата одна получит 201, другая 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BuyTicket'
+            example:
+              screeningId: 1
+              seatNumber: A1
+              customerEmail: serggrad@example.com
+      responses:
+        '201':
+          description: Билет куплен
+          headers:
+            Location:
+              required: true
+              description: Адрес созданного билета
+              schema:
+                type: string
+                format: uri-reference
+              example: /tickets/42
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Ticket'
+                  - properties:
+                      status:
+                        const: ACTIVE
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/SeatNotFound'
+        '409':
+          $ref: '#/components/responses/SeatSold'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      operationId: listTickets
+      summary: Получить страницу билетов
+      description: |
+        Без фильтра возвращаются оба статуса. Сортировка по id по возрастанию.
+        Первая страница запрашивается без after. Для следующей страницы передайте
+        значение nextAfter в параметре after и сохраните фильтр. Выбираются только
+        билеты с id строго больше after. Пустая страница содержит items=[] и nextAfter=null.
+      parameters:
+        - name: status
+          in: query
+          description: Оставить билеты выбранного статуса
+          schema:
+            $ref: '#/components/schemas/TicketStatus'
+        - name: limit
+          in: query
+          description: Максимальное число билетов в ответе
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+        - name: after
+          in: query
+          description: Номер билета, после которого продолжить выдачу
+          schema:
+            $ref: '#/components/schemas/PositiveId'
+      responses:
+        '200':
+          description: Страница билетов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketPage'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tickets/{id}:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+    get:
+      operationId: getTicket
+      summary: Посмотреть билет по номеру
+      responses:
+        '200':
+          $ref: '#/components/responses/TicketFound'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/TicketNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tickets/{id}/refunds:
+    parameters:
+      - $ref: '#/components/parameters/TicketId'
+    post:
+      operationId: refundTicket
+      summary: Вернуть билет и освободить место
+      description: Переводит ACTIVE в REFUNDED. Тело запроса не требуется.
+      responses:
+        '200':
+          description: Билет возвращён
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Ticket'
+                  - properties:
+                      status:
+                        const: REFUNDED
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '404':
+          $ref: '#/components/responses/TicketNotFound'
+        '409':
+          $ref: '#/components/responses/AlreadyRefunded'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  parameters:
+    TicketId:
+      name: id
+      in: path
+      required: true
+      description: Номер купленного билета
+      schema:
+        $ref: '#/components/schemas/PositiveId'
+
+  schemas:
+    PositiveId:
+      type: integer
+      format: int64
+      minimum: 1
+
+    SeatNumber:
+      type: string
+      pattern: '^[A-Z][1-9][0-9]*$'
+      description: Заглавная латинская буква ряда и положительный номер места, например A1
+
+    Email:
+      type: string
+      format: email
+      minLength: 1
+
+    TicketStatus:
+      type: string
+      enum: [ACTIVE, REFUNDED]
+
+    BuyTicket:
+      type: object
+      required: [screeningId, seatNumber, customerEmail]
+      properties:
+        screeningId:
+          $ref: '#/components/schemas/PositiveId'
+        seatNumber:
+          $ref: '#/components/schemas/SeatNumber'
+        customerEmail:
+          $ref: '#/components/schemas/Email'
+
+    Ticket:
+      allOf:
+        - $ref: '#/components/schemas/BuyTicket'
+        - type: object
+          required: [id, status]
+          properties:
+            id:
+              $ref: '#/components/schemas/PositiveId'
+            status:
+              $ref: '#/components/schemas/TicketStatus'
+
+    TicketPage:
+      type: object
+      required: [items, nextAfter]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ticket'
+        nextAfter:
+          description: При наличии следующей страницы — id последнего выданного билета, иначе null
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+
+    Problem:
+      type: object
+      required: [type, title, status, detail, instance]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+          description: Путь запроса, при обработке которого возникла ошибка
+
+  responses:
+    TicketFound:
+      description: Текущее состояние билета, включая возвращённый билет
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Ticket'
+
+    InvalidRequest:
+      description: Некорректный JSON, поле или параметр запроса
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type:
+                    const: /problems/invalid-request
+                  status:
+                    const: 400
+          example:
+            type: /problems/invalid-request
+            title: Некорректный JSON, поле или параметр запроса
+            status: 400
+            detail: Поле customerEmail обязательно.
+            instance: /tickets
+
+    SeatNotFound:
+      description: Такого места на указанном сеансе нет
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type:
+                    const: /problems/seat-not-found
+                  status:
+                    const: 404
+          example:
+            type: /problems/seat-not-found
+            title: Такого места на указанном сеансе нет
+            status: 404
+            detail: Место A99 отсутствует на сеансе 1.
+            instance: /tickets
+
+    TicketNotFound:
+      description: Билет не найден
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type:
+                    const: /problems/ticket-not-found
+                  status:
+                    const: 404
+          example:
+            type: /problems/ticket-not-found
+            title: Билет не найден
+            status: 404
+            detail: Билет 42 не найден.
+            instance: /tickets/42
+
+    SeatSold:
+      description: Место уже занято
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type:
+                    const: /problems/seat-already-sold
+                  status:
+                    const: 409
+          example:
+            type: /problems/seat-already-sold
+            title: Место уже занято
+            status: 409
+            detail: На место A1 сеанса 1 уже куплен билет.
+            instance: /tickets
+
+    AlreadyRefunded:
+      description: Билет уже возвращён
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type:
+                    const: /problems/ticket-already-refunded
+                  status:
+                    const: 409
+          example:
+            type: /problems/ticket-already-refunded
+            title: Билет уже возвращён
+            status: 409
+            detail: Возврат билета 42 уже выполнен.
+            instance: /tickets/42/refunds
+
+    InternalError:
+      description: Внутренняя ошибка сервера
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type:
+                    const: /problems/internal-error
+                  status:
+                    const: 500
+          example:
+            type: /problems/internal-error
+            title: Внутренняя ошибка сервера
+            status: 500
+            detail: Не удалось обработать запрос.
+            instance: /tickets
