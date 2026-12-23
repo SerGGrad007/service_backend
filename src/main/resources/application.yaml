@@ -1,0 +1,12 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:${DB_PORT:5432}/cinema
+    username: cinema
+    password: ${DB_PASSWORD:cinema_dev}
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+      fail-on-trailing-tokens: true
+      fail-on-null-for-primitives: true
+    mapper:
+      allow-coercion-of-scalars: false
