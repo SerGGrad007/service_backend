@@ -43,4 +43,6 @@ python scripts/scenarios.py
 
 [Запуски Cinema tickets CI](https://github.com/SerGGrad007/service_backend/actions/workflows/ci.yml) · [Успешные запуски на main](https://github.com/SerGGrad007/service_backend/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess)
 
+[Успешный запуск CI](https://github.com/SerGGrad007/service_backend/actions/runs/51421771523)
+
 После push GitHub Actions выполняет ./gradlew test bootJar и три сценария с PostgreSQL. Прямая ссылка на конкретный успешный запуск выводится в его Job summary.
